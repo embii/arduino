@@ -24,9 +24,9 @@ arduino-cli monitor -p <port> -c baudrate=9600
 ## Design intent
 
 - The user controls the LEDs with two buttons.
-- The brightness button increases the brightness on a single press and while the user holds it.
-- The brightness stops at the maximum. The next press starts again from the minimum.
-- The duration button switches the LEDs on and off and sets the on duration.
+- A short press on either button switches the LEDs on and off.
+- A hold on the brightness button increases the brightness. The brightness stops at the maximum, and the next hold starts again from the minimum.
+- A hold on the duration button sets the on duration.
 
 ## Wiring
 
@@ -44,15 +44,18 @@ The sketch is a timer for a dimmable LED, with a second output that toggles on a
 - `updateButton()` sets `pressedEvent` and `releasedEvent` for one `loop()` pass.
 - A press counts on the first HIGH edge, if the last release was at least `DEBOUNCE_TIME` (30 ms) earlier. A release counts after `RELEASE_TIME` (100 ms) of stable LOW, so contact dropouts do not end a press.
 - `logButton()` writes a diagnostic line for each press and release of the duration button. Remove it after the button repair.
-- On the duration button, a release before `LONG_PRESS_TIME` (1 s) toggles the LEDs on and off.
-- A short press that switches the LEDs on uses `lastDuration`, which is the remaining time at the end of the last hold.
+- Both buttons share `updateClicks()` and `handleClick()`. A short press on either button toggles the LEDs on and off, and a double press shows the remaining time.
+- A press on the duration button is short if it ends before `LONG_PRESS_TIME` (1 s). A press on the brightness button is short if it ends before `BRIGHTNESS_HOLD_TIME` (500 ms).
+- The debounced state stays pressed for `RELEASE_TIME` after the physical release. So a hold threshold is about 100 ms shorter for the finger.
+- The toggle waits `DOUBLE_PRESS_TIME` (300 ms) after the release for a second press. So a single press toggles about 400 ms after the physical release.
+- A double press makes the LED blink one time for each started `DURATION_STEP` of remaining time. While the LEDs are off, a double press does nothing.
+- A short press that switches the LEDs on always starts `DEFAULT_DURATION` (30 min). The user asked for this on 2026-12-26.
 - A hold on the duration button adds `DURATION_STEP` (30 min) for each full second. The LED blinks one time at each step.
 - During the last `WARNING_TIME` (1 min), the LED blinks every `WARNING_INTERVAL` (10 s).
 - The LEDs fade in and fade out over `FADE_TIME`. The fade scales the brightness level, so a brightness change takes effect at once.
-- The brightness button works only while the LEDs are on.
-- A press on the brightness button moves one step up in `BRIGHTNESS_LEVELS`, a table on a gamma 2.2 curve.
-- A hold repeats the step every `BRIGHTNESS_REPEAT_TIME` after `BRIGHTNESS_REPEAT_DELAY`. At the maximum the LED blinks one time and stays at the maximum.
-- A new press at the maximum sets the minimum.
+- Only a hold on the brightness button changes the brightness, and only while the LEDs are on.
+- After `BRIGHTNESS_HOLD_TIME`, the hold moves one step up in `BRIGHTNESS_LEVELS`, a table on a gamma 2.2 curve. It then repeats the step every `BRIGHTNESS_REPEAT_TIME`.
+- At the maximum the LED blinks one time and stays at the maximum. A new hold at the maximum starts from the minimum.
 - The sketch stores the brightness index in EEPROM address 0 on release of the brightness button. It reads the index back in `setup()`.
 - `handleResistor()` drives `RESISTOR_PIN` (10) independently of the timer. The pin stays LOW for `RESISTOR_IDDLE` (5 s) and HIGH for `RESISTOR_RUNNING` (2 s).
 - `logEvent()` writes one line to Serial (9600 baud) only when a state changes.

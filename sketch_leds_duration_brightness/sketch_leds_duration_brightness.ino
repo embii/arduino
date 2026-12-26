@@ -20,7 +20,9 @@ const unsigned long WARNING_TIME = 60000UL;          // blink during the last mi
 const unsigned long WARNING_INTERVAL = 10000UL;      // one blink every 10 seconds
 const unsigned long FADE_TIME = 1000;                // fade in and fade out
 const unsigned long BLINK_TIME = 150;
-const unsigned long BRIGHTNESS_REPEAT_DELAY = 400;   // hold time before the brightness repeats
+const unsigned long DOUBLE_PRESS_TIME = 300;         // wait after a short press release for a second press
+const unsigned long COUNT_BLINK_INTERVAL = 400;      // one blink per DURATION_STEP of remaining time
+const unsigned long BRIGHTNESS_HOLD_TIME = 500;      // hold time before the brightness changes
 const unsigned long BRIGHTNESS_REPEAT_TIME = 100;    // one brightness step per interval while held
 const int RESISTOR_IDDLE = 5000; // milliseconds
 const int RESISTOR_RUNNING  = 2000; // milliseconds
@@ -45,7 +47,12 @@ struct Button {
   bool releasedEvent;         // true for one loop pass after a release
   unsigned long releasedAt;
   unsigned int edges;         // diagnostic: raw signal changes since the last debounced event
+  bool clickPending;          // a short press waits for a possible second press
+  bool secondPress;
+  unsigned long clickReleasedAt;
 };
+
+enum Click { NO_CLICK, SINGLE_CLICK, DOUBLE_CLICK };
 
 Button durationButton = {BUTTON_DURATION_PIN};
 Button brightnessButton = {BUTTON_BRIGHTNESS_PIN};
@@ -53,13 +60,15 @@ Button brightnessButton = {BUTTON_BRIGHTNESS_PIN};
 bool ledsOn = false;
 unsigned long onStart = 0;
 unsigned long onDuration = 0;
-unsigned long lastDuration = DEFAULT_DURATION;
 unsigned long holdSteps = 0;
 unsigned long lastWarningSlot = 0;
+unsigned long countBlinks = 0;
+unsigned long lastCountBlink = 0;
 
 byte brightnessIndex = DEFAULT_BRIGHTNESS_INDEX;
 byte savedBrightnessIndex = DEFAULT_BRIGHTNESS_INDEX;
 unsigned long lastBrightnessStep = 0;
+bool brightnessHeld = false;
 
 unsigned long fadeProgress = 0;  // 0 .. FADE_TIME
 bool blinking = false;
@@ -91,6 +100,7 @@ void loop() {
   logButton("duration", durationButton, now);
 
   handleDurationButton(now);
+  updateCountBlinks(now);
   handleBrightnessButton(now);
   updateTimer(now);
   updateOutput(now);
@@ -136,7 +146,42 @@ void logButton(const char *name, Button &b, unsigned long now) {
   b.edges = 0;
 }
 
-// Short press: toggle on/off. Hold: add DURATION_STEP for each held second.
+// Both buttons: a short press waits DOUBLE_PRESS_TIME for a second press.
+// held tells that the current press is a hold, which is no click.
+Click updateClicks(Button &b, bool held, unsigned long now) {
+  if (b.clickPending && !b.state && now - b.clickReleasedAt > DOUBLE_PRESS_TIME) {
+    b.clickPending = false;
+    return SINGLE_CLICK;
+  }
+  if (b.pressedEvent) {
+    b.secondPress = b.clickPending;
+    b.clickPending = false;
+  }
+  if (b.releasedEvent) {
+    bool second = b.secondPress;
+    b.secondPress = false;
+    if (held) return NO_CLICK;
+    if (second) return DOUBLE_CLICK;
+    b.clickPending = true;
+    b.clickReleasedAt = now;
+  }
+  return NO_CLICK;
+}
+
+// Single press: toggle on/off. Double press: show the remaining time.
+void handleClick(Click click, unsigned long now) {
+  if (click == SINGLE_CLICK) {
+    if (ledsOn) {
+      switchOff(now);
+    } else {
+      switchOn(now, DEFAULT_DURATION);
+    }
+  } else if (click == DOUBLE_CLICK) {
+    showRemainingTime(now);
+  }
+}
+
+// Hold: add DURATION_STEP for each held second.
 void handleDurationButton(unsigned long now) {
   Button &b = durationButton;
   if (b.pressedEvent) {
@@ -149,39 +194,60 @@ void handleDurationButton(unsigned long now) {
       addDurationStep(now);
     }
   }
-  if (b.releasedEvent) {
-    if (holdSteps == 0) {
-      if (ledsOn) {
-        switchOff(now);
-      } else {
-        switchOn(now, lastDuration);
-      }
-    } else {
-      lastDuration = remainingTime(now);
-    }
+  handleClick(updateClicks(b, holdSteps > 0, now), now);
+}
+
+// One blink per started DURATION_STEP, for example 2 blinks for 45 minutes.
+void showRemainingTime(unsigned long now) {
+  if (!ledsOn) {
+    logEvent("double press while off", now);
+    return;
+  }
+  countBlinks = (remainingTime(now) + DURATION_STEP - 1) / DURATION_STEP;
+  lastCountBlink = now;
+  logEvent("show remaining time", now);
+}
+
+void updateCountBlinks(unsigned long now) {
+  if (!ledsOn) {
+    countBlinks = 0;
+    return;
+  }
+  if (countBlinks > 0 && now - lastCountBlink >= COUNT_BLINK_INTERVAL) {
+    lastCountBlink = now;
+    countBlinks--;
+    startBlink(now);
   }
 }
 
-// Press: one step, or minimum after maximum. Hold: repeat until maximum.
+// Hold: one step after BRIGHTNESS_HOLD_TIME, then repeat until maximum.
+// A hold that starts at maximum starts again from minimum.
+// A hold while the LEDs are off does nothing.
 void handleBrightnessButton(unsigned long now) {
   Button &b = brightnessButton;
-  if (ledsOn) {
-    if (b.pressedEvent) {
+  if (b.pressedEvent) {
+    brightnessHeld = false;
+  }
+  if (b.state && now - b.pressedAt >= BRIGHTNESS_HOLD_TIME) {
+    if (!brightnessHeld) {
+      brightnessHeld = true;
       lastBrightnessStep = now;
-      if (brightnessIndex == MAX_BRIGHTNESS_INDEX) {
-        brightnessIndex = 0;
-        logEvent("brightness to minimum", now);
-      } else {
-        increaseBrightness(now);
+      if (ledsOn) {
+        if (brightnessIndex == MAX_BRIGHTNESS_INDEX) {
+          brightnessIndex = 0;
+          logEvent("brightness to minimum", now);
+        } else {
+          increaseBrightness(now);
+        }
       }
-    } else if (b.state
-               && now - b.pressedAt >= BRIGHTNESS_REPEAT_DELAY
+    } else if (ledsOn
                && now - lastBrightnessStep >= BRIGHTNESS_REPEAT_TIME
                && brightnessIndex < MAX_BRIGHTNESS_INDEX) {
       lastBrightnessStep = now;
       increaseBrightness(now);
     }
   }
+  handleClick(updateClicks(b, brightnessHeld, now), now);
   if (b.releasedEvent) {
     saveBrightness();
   }
