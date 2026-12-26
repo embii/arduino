@@ -1,0 +1,25 @@
+# Environment & Secrets (Never commit tokens or passwords)
+.env
+.env.local
+*.pem
+*.key
+
+# Dependencies
+node_modules/
+vendor/
+venv/
+.venv/
+
+# Build & Cache outputs
+dist/
+build/
+__pycache__/
+*.log
+
+# OS & Editor files
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
+
+
