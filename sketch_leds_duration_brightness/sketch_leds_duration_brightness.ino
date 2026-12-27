@@ -16,8 +16,7 @@ const unsigned long RELEASE_TIME = 100;              // milliseconds of stable L
 const unsigned long LONG_PRESS_TIME = 1000;          // milliseconds, one duration step per held second
 const unsigned long DURATION_STEP = 1800000UL;       // 30 minutes
 const unsigned long DEFAULT_DURATION = DURATION_STEP;
-const unsigned long WARNING_TIME = 60000UL;          // blink during the last minute
-const unsigned long WARNING_INTERVAL = 10000UL;      // one blink every 10 seconds
+const unsigned long WARNING_TIME = 60000UL;          // dim to off during the last minute
 const unsigned long FADE_TIME = 1000;                // fade in and fade out
 const unsigned long BLINK_TIME = 150;
 const unsigned long DOUBLE_PRESS_TIME = 300;         // wait after a short press release for a second press
@@ -61,7 +60,6 @@ bool ledsOn = false;
 unsigned long onStart = 0;
 unsigned long onDuration = 0;
 unsigned long holdSteps = 0;
-unsigned long lastWarningSlot = 0;
 unsigned long countBlinks = 0;
 unsigned long lastCountBlink = 0;
 
@@ -71,6 +69,7 @@ unsigned long lastBrightnessStep = 0;
 bool brightnessHeld = false;
 
 unsigned long fadeProgress = 0;  // 0 .. FADE_TIME
+unsigned long dimProgress = WARNING_TIME;  // 0 .. WARNING_TIME, kept while off so a fade out starts at the dimmed level
 bool blinking = false;
 unsigned long blinkStart = 0;
 
@@ -282,7 +281,6 @@ void switchOn(unsigned long now, unsigned long duration) {
   ledsOn = true;
   onStart = now;
   onDuration = duration;
-  lastWarningSlot = 0xFFFFFFFFUL;
   logEvent("on", now);
 }
 
@@ -302,14 +300,6 @@ void updateTimer(unsigned long now) {
   unsigned long remaining = remainingTime(now);
   if (remaining == 0) {
     switchOff(now);
-    return;
-  }
-  if (remaining <= WARNING_TIME) {
-    unsigned long slot = remaining / WARNING_INTERVAL;
-    if (slot != lastWarningSlot) {
-      lastWarningSlot = slot;
-      startBlink(now);
-    }
   }
 }
 
@@ -325,11 +315,15 @@ void updateOutput(unsigned long now) {
 
   if (ledsOn) {
     fadeProgress = min(fadeProgress + dt, FADE_TIME);
+    dimProgress = min(remainingTime(now), WARNING_TIME);
   } else {
     fadeProgress = fadeProgress > dt ? fadeProgress - dt : 0;
   }
 
   unsigned long level = (unsigned long)BRIGHTNESS_LEVELS[brightnessIndex] * fadeProgress / FADE_TIME;
+  // Squared dim factor (gamma 2), so the dim looks even to the eye.
+  unsigned long dim = dimProgress * 1000 / WARNING_TIME;  // 0 .. 1000
+  level = level * dim * dim / 1000000UL;
   if (blinking) {
     if (now - blinkStart < BLINK_TIME) {
       level = 0;

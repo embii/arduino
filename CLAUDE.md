@@ -51,7 +51,7 @@ The sketch is a timer for a dimmable LED, with a second output that toggles on a
 - A double press makes the LED blink one time for each started `DURATION_STEP` of remaining time. While the LEDs are off, a double press does nothing.
 - A short press that switches the LEDs on always starts `DEFAULT_DURATION` (30 min). The user asked for this on 2026-12-26.
 - A hold on the duration button adds `DURATION_STEP` (30 min) for each full second. The LED blinks one time at each step.
-- During the last `WARNING_TIME` (1 min), the LED blinks every `WARNING_INTERVAL` (10 s).
+- During the last `WARNING_TIME` (1 min), the LED dims to off on a squared curve (gamma 2), so the dim looks even. A switch-off during the dim fades out from the dimmed level.
 - The LEDs fade in and fade out over `FADE_TIME`. The fade scales the brightness level, so a brightness change takes effect at once.
 - Only a hold on the brightness button changes the brightness, and only while the LEDs are on.
 - After `BRIGHTNESS_HOLD_TIME`, the hold moves one step up in `BRIGHTNESS_LEVELS`, a table on a gamma 2.2 curve. It then repeats the step every `BRIGHTNESS_REPEAT_TIME`.
